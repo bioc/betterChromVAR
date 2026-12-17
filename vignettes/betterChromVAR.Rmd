@@ -67,6 +67,8 @@ BiocManager::valid()
 
 # Computing motif deviations with betterChromVAR
 
+## Peparing inputs
+
 `r Biocpkg("betterChromVAR")` takes two primary inputs: 1) the counts in
 peaks across cells or samples, and 2) an annotation of which TFs/motifs
 match which peak. The peak counts should be provided as a
@@ -91,12 +93,19 @@ motifs (see e.g. the `r Biocpkg("MotifDb")` package), you could obtain the
 annotation in the following way:
 
 ```{r matchMotifs, eval=FALSE}
-# not run
-anno <- motifmatchr::matchMotifs(motifs, se, genome=genome)
+# (not run)
+library(MotifDb)
+motifs <- query(MotifDb, "HOCOMOCOv13")
+# convert to the format expected by motifmatchr:
+motifs2 <- do.call(TFBSTools::PWMatrixList,
+                   universalmotif::convert_motifs(motifs, "TFBSTools-PWMatrix"))
+# add unique names:
+names(motifs2) <- make.unique(names(motifs))
+# find motif matches:
+anno <- motifmatchr::matchMotifs(motifs2, se, genome=genome)
 ```
 
-See the `r Biocpkg("motifmatchr")` documentation for more details (e.g. on the 
-formats required).
+See the `r Biocpkg("motifmatchr")` documentation for more details.
 
 An important consideration is that the peaks or regions used for the
 purpose of this analysis should be non-overlapping and have similar widths.
@@ -108,10 +117,11 @@ advisable to restrict your peaks to those that are on standard chromosomes[^3].
 [^2]: Across datasets, we observed that changes in accessibility are 
 particularly high within a +/-100bp around the motif center, are often still 
 strong beyond that, and most of the case strongly taper down beyond 200bp. Too 
-large regions dilute the motif matching signal. For these reasons, we recommend 
-using a size of 300, as was also recommended by the chromVAR authors. However,
-if your median peak size is much larger, it is not impossible that a larger
-region be more appropriate.
+large regions additionally dilute the motif matching signal. In our tests,
+differences were mild within a reasonable range, so we recommend using a size 
+of 300 (as was also recommended by the chromVAR authors). However, if your 
+median peak size is much larger, it is not impossible that a larger size be 
+more appropriate.
 
 [^3]: See `keepStandardChromosomes()` from the
     `r Biocpkg("GenomeInfoDb")` package
@@ -147,7 +157,9 @@ an `FaFile`[^4]).
 
 [^4]: See the `r Biocpkg("Rsamtools")` package.
 
-Once we have this, we can launch the computation of the deviations :
+## Running betterChromVAR
+
+Once we have the inputs, we can launch the computation of the deviations :
 
 ```{r betterChromVAR}
 dev <- betterChromVAR(counts, motifMatches)
@@ -341,15 +353,18 @@ dev2 <- betterChromVAR(counts, motifMatches, ridge=2)
 
 Smaller values of `ridge` decorrelate more strongly, and `ridge=Inf` (or the
 default `NULL`) gives the standard results. Based on our benchmarks, mild 
-values (1 to 3) are recommended: they reduce the number of motifs with an 
-apparent signal without substantially weakening that of the perturbed factor.
+values (1 to 3, e.g. 2) are recommended: they reduce the number of motifs with 
+an apparent signal without substantially weakening that of the perturbed factor.
+The unmixing is more efficient in bulk/pseudobulk than in single-cell data, and
+is therefore recommended especially for the former.
 
 This is based on shared peaks, which are typically underestimated by common 
 thresholds: similar motifs often match different peaks that however contain
-weaker sites of the other motif. For this reason, the decorrelation works best 
-with annotations that also capture the weaker sites. `getGradedMatches()` is a 
-wrapper around `r Biocpkg("motifmatchr")` which gives matches below the usual 
-threshold a partial weight according to their score, and can be used as follows:
+weaker sites of the other motif. For this reason, the decorrelation works 
+slightly better with annotations that also capture the weaker sites. 
+`getGradedMatches()` is a wrapper around `r Biocpkg("motifmatchr")` which gives 
+matches below the usual threshold a partial weight according to their score, 
+and can be used as follows:
 
 ```{r graded, eval=FALSE}
 # given a list of motifs `pwms` and the corresponding genome:
@@ -359,14 +374,16 @@ dev2 <- betterChromVAR(counts, gradedMatches, ridge=2)
 
 While the two can be used independently, graded matches alone did not offer much
 improvement in our hands. Together with the `ridge` argument, they offer the 
-best reduction in signal spillover across motifs. This being said, because 
-graded matches are much less sparse than standard (i.e. binary) ones, they 
-make the process heavier, and their added improvement is minimal.
+best reduction in signal spillover across motifs. However, the added value of
+the graded matches is very minor, and the latter are much less sparse than 
+standard (i.e. binary) ones, thus making the entire process heavier. For these
+reasons, we recommend using the `ridge` argument, but not necessarily the graded
+matches.
 
 # Smoothing the deviations of single cells across neighboring cells
 
 The deviations of individual cells are very noisy: for most motifs, almost all
-of the cell-to-cell variation is sampling noise (as estimated with 
+of the cell-to-cell variation is sampling noise (as can be estimated with 
 `estimateNoiseKappa()`). Working at the pseudobulk level addresses this issue;
 alternatively, it is possible to use the *k* nearest neighbors (kNN) of a cell
 to 'smooth' its estimates. `smoothDeviationsKNN()` does exactly this.
